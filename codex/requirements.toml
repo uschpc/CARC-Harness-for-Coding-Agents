@@ -4,7 +4,7 @@
 # this file as an admin requirement layer that users cannot weaken with
 # ~/.codex/config.toml or command-line config overrides.
 
-allowed_approval_policies = ["untrusted", "on-request"]
+allowed_approval_policies = ["on-request"]
 allowed_sandbox_modes = ["read-only", "workspace-write"]
 
 # Empty means only "disabled" is allowed.
