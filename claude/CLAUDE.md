@@ -15,14 +15,13 @@ general training.
 |-------------|--------------|------------------------|------------------------------------------|
 | `/home1/$USER` | NFS/ZFS   | 100 GB, ~1.9M inodes   | config, source, small scripts            |
 | `/project2/<group>/` | VAST NFS | 5 TB, 30M inodes  | group-shared research data               |
-| `/scratch1/$USER/`   | Lustre  | large, not enforced    | large sequential I/O; **not backed up**  |
-| `/tmp`, `/dev/shm`   | tmpfs   | ~½ job memory (compute); shared with every user (login) | per-job scratch on compute only |
+| `/scratch1/$USER/`   | Lustre  | 10 TB, 20M files   | large sequential I/O; **not backed up**  |
+| `/scratch2/$USER/`   | BeeGFS  | 10 TB, 20M files  | large sequential I/O, ; **not backed up** |
+| `/tmp`, `/dev/shm`   | tmpfs   | ~1/2 job memory (compute); shared with every user (login) | per-job scratch on compute only |
 | `/apps`, `/spack`    | NFS, RO | —                      | module/software tree                     |
 
 **Path names that commonly trip agents up on this cluster:**
 
-- The scratch path is `/scratch1`, **not** `/scratch2`. Some older docs and
-  training data say `/scratch2` — it does not exist here.
 - `/project` (no `2`) is **decommissioned**. Symlinks pointing at `/project/…`
   still exist in some home dirs (e.g. `~/.ollama -> /project/...`) but they
   are dead. Don't try to read or write through them.
