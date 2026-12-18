@@ -15,7 +15,7 @@ general training.
 |-------------|--------------|------------------------|------------------------------------------|
 | `/home1/$USER` | NFS/ZFS   | 100 GB, ~1.9M inodes   | config, source, small scripts            |
 | `/project2/<group>/` | VAST NFS | 5 TB, 30M inodes  | group-shared research data               |
-| `/scratch1/$USER/`   | BeeGFS  | large, not enforced    | large sequential I/O; **not backed up**  |
+| `/scratch1/$USER/`   | Lustre  | large, not enforced    | large sequential I/O; **not backed up**  |
 | `/tmp`, `/dev/shm`   | tmpfs   | ~½ job memory (compute); shared with every user (login) | per-job scratch on compute only |
 | `/apps`, `/spack`    | NFS, RO | —                      | module/software tree                     |
 
@@ -34,7 +34,7 @@ general training.
 - `/scratch1`: **no backups at all**, and purged when the FS goes above 80%.
   Never leave the only copy of anything important in scratch.
 
-**Small-file pressure.** On VAST and BeeGFS, metadata load from many tiny
+**Small-file pressure.** On VAST and Lustre, metadata load from many tiny
 files hurts every user. Typical offenders: `node_modules/`, `pip` into a
 project tree, `__pycache__/`, `.git/` for huge repos, untarred archives.
 Prefer Apptainer containers, Conda with `--prefix`, `pip install --user`
@@ -104,8 +104,9 @@ retrying — these are upstream bugs with open GitHub issues.
 
 ## 3. SLURM
 
-Show every SLURM script to the user *before* `sbatch` (the hook asks every
-time anyway). Verify:
+Show every SLURM script to the user *before* `sbatch`. The hook also prompts,
+except when the job clearly targets the `debug` partition, so don't rely on
+it. Verify:
 
 - `--account=<group>_<id>` matches what `sacctmgr show assoc user=$USER`
   returns. Jobs submitted against the wrong account burn the wrong

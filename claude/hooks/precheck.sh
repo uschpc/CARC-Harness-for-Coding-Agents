@@ -76,6 +76,13 @@ print("\x1f".join([
 
 IFS=$'\x1f' read -r TOOL CMD FILE_PATH SESSION CWD <<<"$parsed"
 
+# Fail closed: if python3 is missing or the event did not parse, nothing below
+# can be checked.
+if [ -z "$TOOL" ]; then
+    echo "[claude-precheck] BLOCKED: could not parse the tool call (is python3 available?)" >&2
+    exit 2
+fi
+
 # ---------- Logging ----------
 
 today=$(date +%Y%m%d)
@@ -247,7 +254,13 @@ sensitive_home_read_reason() {
 
 # Emit a JSON "ask" decision on stdout and exit 0 (the ask output takes
 # precedence over the exit code for the permission prompt).
+PENDING_ASK=""
+# Record the first prompt reason and keep checking, so a later block still wins.
 emit_ask() {
+    [ -n "$PENDING_ASK" ] || PENDING_ASK="$1"
+}
+
+flush_ask() {
     local reason="$1"
     # Also send a human-readable line to stderr for visibility in --verbose.
     printf '[claude-precheck] asking for confirmation: %s\n' "$reason" >&2
@@ -274,6 +287,7 @@ block() {
 }
 
 allow() {
+    [ -z "$PENDING_ASK" ] || flush_ask "$PENDING_ASK"
     log_event allow ok
     exit 0
 }
@@ -454,7 +468,7 @@ for line in s.splitlines():
         args = toks[1:]
         if verb in DESTRUCTIVE:
             for a in args:
-                if a.startswith("-") or a.startswith(">") or "://" in a or any(c in a for c in "*?["):
+                if a.startswith("-") or a.startswith(">") or "://" in a:
                     continue
                 emit(a, out)
         elif verb == "dd":
@@ -463,7 +477,7 @@ for line in s.splitlines():
                     emit(a[3:], out)
         elif verb == "rsync" and any(a.startswith("--delete") for a in args):
             for a in args:
-                if a.startswith("-") or "://" in a or any(c in a for c in "*?["):
+                if a.startswith("-") or "://" in a:
                     continue
                 emit(a, out)
 for p in out:
@@ -677,17 +691,51 @@ fi
 #    Implementation notes:
 #    - We resolve paths with $CWD for relatives, lstat them (don't follow
 #      symlinks — `rm <symlink>` removes the link itself).
-#    - Globs (*, ?, [) are skipped: expanding them safely is non-trivial
-#      and the directory-level block checks above already catch the
-#      cross-lab cases. Future work to expand small globs in a bounded way.
+#    - Globs (*, ?, [) are expanded in a bounded way: at most GLOB_CAP
+#      matches are checked, and the whole check stops after GLOB_SECONDS.
+#      A pattern that hits either limit is reported as unverified and still
+#      prompts. When only the last path component has wildcards (the common
+#      case), the directory is read lazily, so the cap also bounds the work.
 #    - Files that don't exist are skipped silently (rm will fail anyway).
 check_foreign_owned_destructive_ask() {
     local report
     report=$(printf '%s' "$EXPANDED" | python3 -c '
-import os, pwd, re, sys
+import fnmatch, glob, os, pwd, re, sys, time
 cwd = sys.argv[1] if len(sys.argv) > 1 else os.getcwd()
 user = os.environ.get("USER", "")
 s = sys.stdin.read()
+
+GLOB_CAP = 1000
+GLOB_SECONDS = 3.0
+deadline = time.monotonic() + GLOB_SECONDS
+
+class Unverifiable(Exception):
+    pass
+
+def expand(pattern):
+    # Yield paths matching a shell glob, raising Unverifiable past the deadline.
+    d, base = os.path.split(pattern)
+    if glob.has_magic(d):
+        for n, p in enumerate(glob.iglob(pattern)):
+            if n % 64 == 0 and time.monotonic() > deadline:
+                raise Unverifiable
+            yield p
+        return
+    try:
+        it = os.scandir(d or ".")
+    except OSError:
+        return
+    with it:
+        for n, e in enumerate(it):
+            if n % 256 == 0 and time.monotonic() > deadline:
+                raise Unverifiable
+            # Like the shell, a wildcard does not match a leading dot.
+            if e.name.startswith(".") and not base.startswith("."):
+                continue
+            if fnmatch.fnmatchcase(e.name, base):
+                yield e.path
+
+unverified = []
 
 def owner_of(p):
     try:
@@ -715,8 +763,20 @@ for line in s.splitlines():
                     ddash = True; j += 1; continue
                 if not ddash and a.startswith("-"):
                     j += 1; continue
-                # Strip a single trailing punctuation if any (e.g. trailing comma in a doc)
-                if any(c in a for c in "*?["):
+                if any(c in a for c in "*?[") and "://" not in a:
+                    # Unexpanded variables or substitutions: cannot resolve.
+                    if "$" not in a and "`" not in a:
+                        pat = a if a.startswith("/") else os.path.join(cwd, a)
+                        try:
+                            for n, p in enumerate(expand(pat), 1):
+                                if n > GLOB_CAP:
+                                    raise Unverifiable
+                                o = owner_of(p)
+                                if o is not None and o != user and (p, o) not in seen:
+                                    seen.append((p, o))
+                        except Unverifiable:
+                            if a not in unverified:
+                                unverified.append(a)
                     j += 1; continue
                 if "://" in a:
                     j += 1; continue
@@ -732,16 +792,23 @@ for line in s.splitlines():
             i += 1
 for p, o in seen[:5]:
     sys.stdout.write(p + "\t" + o + "\n")
+if len(seen) > 5:
+    sys.stdout.write("\x01MORE\t" + str(len(seen) - 5) + "\n")
+for a in unverified[:5]:
+    sys.stdout.write("\x01UNVERIFIED\t" + a + "\n")
 ' "$CWD")
     [ -z "$report" ] && return
-    local msg
-    msg='rm/mv targets file(s) owned by another user:'$'\n'
-    local path owner
+    local msg='' path owner
     while IFS=$'\t' read -r path owner; do
         [ -z "$path" ] && continue
-        msg+="  - ${path} (owned by ${owner})"$'\n'
+        case "$path" in
+            $'\x01MORE')       msg+="  - ... and ${owner} more"$'\n' ;;
+            $'\x01UNVERIFIED') msg+="  - ${owner}: too many matches to check every owner (over 1000, or listing took over 3 s)"$'\n' ;;
+            *)                 msg+="  - ${path} (owned by ${owner})"$'\n' ;;
+        esac
     done <<<"$report"
-    msg+='You are about to delete or move files that are not yours. Confirm to proceed.'
+    msg='rm/mv targets file(s) owned by another user, or whose owners could not all be checked:'$'\n'"$msg"
+    msg+='You are about to delete or move files that may not be yours. Confirm to proceed.'
     emit_ask "$msg"
 }
 check_foreign_owned_destructive_ask
@@ -752,7 +819,7 @@ if has_pattern '(^|[^a-zA-Z0-9_])(pip[3]?|pip3\.[0-9]+)[[:space:]]+(install|down
     emit_ask "pip install can create tens of thousands of small files and hit your 1.9M-inode /home1 quota. Prefer '--user' into /home1/\$USER and 'pip cache purge' after. Confirm to continue."
 fi
 if has_pattern '(^|[^a-zA-Z0-9_])npm[[:space:]]+(install|i|ci|add)([[:space:]]|$)'; then
-    emit_ask "npm install creates huge node_modules trees (bad on VAST/BeeGFS). Run it in /home1 or /tmp on a compute node, not /project2 or /scratch1. Confirm to continue."
+    emit_ask "npm install creates huge node_modules trees (bad on VAST/Lustre). Run it in /home1 or /tmp on a compute node, not /project2 or /scratch1. Confirm to continue."
 fi
 if has_pattern '(^|[^a-zA-Z0-9_])(yarn|pnpm)[[:space:]]+(install|add)([[:space:]]|$)'; then
     emit_ask "yarn/pnpm install creates many small files — keep it on /home1 or compute-node /tmp. Confirm to continue."

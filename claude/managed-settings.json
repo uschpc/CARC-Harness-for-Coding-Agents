@@ -12,18 +12,30 @@
 
     "allow": [
       "Bash(ruff check:*)",
-      "Bash(ruff format:*)"
+      "Bash(ruff format:*)",
+
+      "Bash(squeue:*)",
+      "Bash(sinfo:*)",
+      "Bash(sacct:*)",
+      "Bash(scontrol show:*)",
+      "Bash(sacctmgr show:*)",
+      "Bash(module list:*)",
+      "Bash(module avail:*)",
+      "Bash(module spider:*)",
+      "Bash(module load:*)",
+      "Bash(module purge:*)",
+      "Bash(myquota:*)"
     ],
 
     "deny": [
       "Bash(sudo:*)",
-      "Bash(sudo *:*)",
+      "Bash(sudo *)",
       "Bash(su:*)",
-      "Bash(su *:*)",
+      "Bash(su *)",
       "Bash(chmod -R /:*)",
-      "Bash(chmod -R / *:*)",
+      "Bash(chmod -R / *)",
       "Bash(chown -R /:*)",
-      "Bash(chown -R / *:*)",
+      "Bash(chown -R / *)",
 
       "Read(//etc/shadow)",
       "Read(//etc/gshadow)",
