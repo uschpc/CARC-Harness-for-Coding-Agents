@@ -11,14 +11,14 @@ general training.
 
 ## 1. Filesystems
 
-| Path        | Backing      | Quota                  | Use for                                  |
-|-------------|--------------|------------------------|------------------------------------------|
-| `/home1/$USER` | NFS/ZFS   | 100 GB, ~1.9M inodes   | config, source, small scripts            |
-| `/project2/<group>/` | VAST NFS | 5 TB, 30M inodes  | group-shared research data               |
-| `/scratch1/$USER/`   | Lustre  | 10 TB, 20M files   | large sequential I/O; **not backed up**  |
-| `/scratch2/$USER/`   | BeeGFS  | 10 TB, 20M files  | large sequential I/O, ; **not backed up** |
-| `/tmp`, `/dev/shm`   | tmpfs   | ~1/2 job memory (compute); shared with every user (login) | per-job scratch on compute only |
-| `/apps`, `/spack`    | NFS, RO | —                      | module/software tree                     |
+| Path                 | Backing  | Quota                  | Use for                                  |
+|----------------------|----------|------------------------|------------------------------------------|
+| `/home1/$USER`       | NFS/ZFS  | 100 GB, ~1.9M files    | config, source, small scripts            |
+| `/project2/<group>/` | VAST NFS | 5 TB, 30M files        | group-shared research data               |
+| `/scratch1/$USER/`   | Lustre   | 10 TB, 20M files       | large sequential I/O; **not backed up**  |
+| `/scratch2/$USER/`   | BeeGFS   | 10 TB, 20M files       | large sequential I/O; **not backed up**  |
+| `/tmp`, `/dev/shm`   | tmpfs    | ~1/2 job memory (compute); shared with every user (login) | per-job scratch on compute only |
+| `/apps`, `/spack`    | NFS, RO  | —                      | module/software tree                     |
 
 **Path names that commonly trip agents up on this cluster:**
 
@@ -30,11 +30,12 @@ general training.
 
 - `/home1` and `/project2`: two weeks of CARC snapshots, *partial* — files
   created and deleted between two daily snapshots are not recoverable.
-- `/scratch1`: **no backups at all**, and purged when the FS goes above 80%.
-  Never leave the only copy of anything important in scratch.
+- `/scratch1`: **no backups at all**.
+- `/scratch2`: **no backups at all**.
+- Never leave the only copy of anything important in scratch.
 
-**Small-file pressure.** On VAST and Lustre, metadata load from many tiny
-files hurts every user. Typical offenders: `node_modules/`, `pip` into a
+**Small-file pressure.** On VAST, Lustre and BeeGFS, metadata load from many
+tiny files hurts every user. Typical offenders: `node_modules/`, `pip` into a
 project tree, `__pycache__/`, `.git/` for huge repos, untarred archives.
 Prefer Apptainer containers, Conda with `--prefix`, `pip install --user`
 into `/home1`, or tar-and-extract-to-`/tmp` on a compute node.
